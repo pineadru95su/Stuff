@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voice Call</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #111111;
+    color: #eeeeee;
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: Arial, Helvetica, sans-serif;
+    text-align: center;
+    padding: 20px;
+  }
+  h1 {
+    font-weight: normal;
+    font-size: 20px;
+    margin: 0 0 20px 0;
+  }
+  #status {
+    color: #aaaaaa;
+    margin-bottom: 20px;
+    min-height: 20px;
+    font-size: 14px;
+  }
+  #myIdBox {
+    background: #222222;
+    padding: 15px 20px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+  }
+  #myIdBox p {
+    margin: 0 0 5px 0;
+    font-size: 13px;
+    color: #999999;
+  }
+  #myId {
+    font-size: 22px;
+    letter-spacing: 1px;
+    color: #2ecc71;
+    font-weight: bold;
+    user-select: all;
+  }
+  input {
+    padding: 12px;
+    font-size: 16px;
+    border-radius: 8px;
+    border: 1px solid #444444;
+    background: #1a1a1a;
+    color: #eeeeee;
+    width: 200px;
+    text-align: center;
+    margin-bottom: 15px;
+    display: block;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  button {
+    padding: 12px 22px;
+    border-radius: 20px;
+    border: none;
+    font-size: 15px;
+    cursor: pointer;
+    margin: 6px;
+    color: #ffffff;
+  }
+  #connectBtn { background: #3498db; }
+  #hangupBtn { background: #e74c3c; display: none; }
+  #muteBtn { background: #333333; border: 1px solid #555555; display: none; color: #eeeeee; }
+  #muteBtn.muted { background: #555555; }
+  #callControls { margin-top: 20px; }
+  #retryBtn { background: #f39c12; display: none; }
+</style>
+</head>
+<body>
+
+<h1>Voice Call</h1>
+<div id="status">Connecting to server...</div>
+<button id="retryBtn">Retry Connection</button>
+
+<div id="myIdBox">
+  <p>Your call ID (send this to your friend):</p>
+  <div id="myId">...</div>
+</div>
+
+<div id="connectSection">
+  <input id="friendId" placeholder="Friend's call ID" autocomplete="off">
+  <button id="connectBtn">Call Friend</button>
+</div>
+
+<div id="callControls">
+  <button id="hangupBtn">Hang Up</button>
+  <button id="muteBtn">Mute</button>
+</div>
+
+<audio id="remoteAudio" autoplay></audio>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
+<script>
+const statusEl = document.getElementById('status');
+const myIdEl = document.getElementById('myId');
+const friendIdInput = document.getElementById('friendId');
+const connectBtn = document.getElementById('connectBtn');
+const hangupBtn = document.getElementById('hangupBtn');
+const muteBtn = document.getElementById('muteBtn');
+const retryBtn = document.getElementById('retryBtn');
+const connectSection = document.getElementById('connectSection');
+const remoteAudio = document.getElementById('remoteAudio');
+
+let peer;
+let localStream;
+let currentCall;
+let muted = false;
+let connectTimeout;
+
+function shortId() {
+  return Math.random().toString(36).substring(2, 8).toUpperCase();
+}
+
+function startPeer() {
+  statusEl.textContent = "Connecting to server...";
+  retryBtn.style.display = 'none';
+
+  if (typeof Peer === 'undefined') {
+    statusEl.textContent = "Failed to load call library. Check your internet connection and reload the page.";
+    retryBtn.style.display = 'inline-block';
+    return;
+  }
+
+  if (peer) {
+    try { peer.destroy(); } catch (e) {}
+  }
+
+  peer = new Peer(shortId(), {
+    debug: 1,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    }
+  });
+
+  connectTimeout = setTimeout(() => {
+    if (myIdEl.textContent === '...') {
+      statusEl.textContent = "Taking a while to connect. Server may be busy.";
+      retryBtn.style.display = 'inline-block';
+    }
+  }, 10000);
+
+  peer.on('open', (id) => {
+    clearTimeout(connectTimeout);
+    myIdEl.textContent = id;
+    statusEl.textContent = "Ready. Share your ID or enter a friend's ID.";
+    retryBtn.style.display = 'none';
+  });
+
+  peer.on('error', (err) => {
+    clearTimeout(connectTimeout);
+    statusEl.textContent = "Connection error (" + err.type + "). Tap Retry.";
+    retryBtn.style.display = 'inline-block';
+  });
+
+  peer.on('disconnected', () => {
+    statusEl.textContent = "Disconnected from server. Tap Retry.";
+    retryBtn.style.display = 'inline-block';
+  });
+
+  peer.on('call', async (call) => {
+    statusEl.textContent = "Incoming call... connecting mic";
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      statusEl.textContent = "Mic permission denied.";
+      return;
+    }
+    call.answer(localStream);
+    setupCall(call);
+  });
+}
+
+retryBtn.addEventListener('click', startPeer);
+
+connectBtn.addEventListener('click', async () => {
+  const friendId = friendIdInput.value.trim().toUpperCase();
+  if (!friendId) return;
+  statusEl.textContent = "Requesting mic...";
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    statusEl.textContent = "Mic permission denied.";
+    return;
+  }
+  statusEl.textContent = "Calling " + friendId + "...";
+  const call = peer.call(friendId, localStream);
+  setupCall(call);
+});
+
+function setupCall(call) {
+  currentCall = call;
+  connectSection.style.display = 'none';
+  hangupBtn.style.display = 'inline-block';
+  muteBtn.style.display = 'inline-block';
+
+  call.on('stream', (remoteStream) => {
+    remoteAudio.srcObject = remoteStream;
+    statusEl.textContent = "Connected — you're live!";
+  });
+
+  call.on('close', endCallUI);
+  call.on('error', endCallUI);
+}
+
+hangupBtn.addEventListener('click', () => {
+  if (currentCall) currentCall.close();
+  if (localStream) localStream.getTracks().forEach(t => t.stop());
+  endCallUI();
+});
+
+function endCallUI() {
+  statusEl.textContent = "Call ended. Ready for a new call.";
+  connectSection.style.display = 'block';
+  hangupBtn.style.display = 'none';
+  muteBtn.style.display = 'none';
+  muteBtn.classList.remove('muted');
+  muteBtn.textContent = "Mute";
+  muted = false;
+  friendIdInput.value = '';
+}
+
+muteBtn.addEventListener('click', () => {
+  if (!localStream) return;
+  muted = !muted;
+  localStream.getAudioTracks().forEach(track => track.enabled = !muted);
+  muteBtn.classList.toggle('muted', muted);
+  muteBtn.textContent = muted ? "Unmute" : "Mute";
+});
+
+startPeer();
+</script>
+
+</body>
+</html>
